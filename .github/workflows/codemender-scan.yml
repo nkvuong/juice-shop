@@ -38,24 +38,21 @@ jobs:
       security-events: write  # Upload SARIF to GitHub Code Scanning
       actions: read           # Required to upload SARIF from private repositories
 
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
-
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history is required for PR diff resolution (cm find --diff)
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js Runtime
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Authenticate to Google Cloud via WIF
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
@@ -65,10 +62,15 @@ jobs:
           SA_EMAIL: ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
           mkdir -p "$HOME/.config/gcloud"
-          cp "${GOOGLE_APPLICATION_CREDENTIALS}" "$HOME/.config/gcloud/application_default_credentials.json"
+          ADC_PATH="$HOME/.config/gcloud/application_default_credentials.json"
+          cp "${GOOGLE_APPLICATION_CREDENTIALS}" "$ADC_PATH"
           # Immediately purge temporary credential file from Git workspace to prevent accidental commit
           rm -f "${GOOGLE_APPLICATION_CREDENTIALS}"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$HOME/.config/gcloud/application_default_credentials.json" >> "$GITHUB_ENV"
+          {
+            echo "GOOGLE_APPLICATION_CREDENTIALS=$ADC_PATH"
+            echo "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=$ADC_PATH"
+            echo "GOOGLE_GHA_CREDS_PATH=$ADC_PATH"
+          } >> "$GITHUB_ENV"
           # Derive target project ID from Service Account email so cm health & scans resolve it explicitly
           DERIVED_PROJECT=$(printf '%s' "$SA_EMAIL" | sed -n 's/.*@\([^.]*\)\.iam\.gserviceaccount\.com/\1/p')
           if [ -n "$DERIVED_PROJECT" ]; then
@@ -82,15 +84,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Cache CodeMender CLI Binary
-        id: cache-cm
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/bin/cm
-          key: cm-binary-${{ runner.os }}-v0.22.0
-
       - name: Download & Install CodeMender CLI
-        if: steps.cache-cm.outputs.cache-hit != 'true'
         run: |
           echo "Downloading stable CodeMender CLI binary..."
           curl -fsSL -o /tmp/cm-linux-amd64.zip "https://artifactregistry.googleapis.com/download/v1/projects/cmoc-prod/locations/us/repositories/codemender-cli-production/files/cm:stable:cm-linux-amd64.zip:download?alt=media"
@@ -101,7 +95,7 @@ jobs:
 
       - name: Cache CodeMender Findings & State Database
         id: cache-cm-state
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .codemender/
@@ -184,7 +178,7 @@ jobs:
 
       - name: Upload Findings Artifact for Autonomous Remediation
         if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: codemender-findings
           path: ${{ runner.temp }}/codemender/codemender-findings.json
